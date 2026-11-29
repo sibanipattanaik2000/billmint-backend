@@ -35,10 +35,7 @@ function normalizeRequiredName(value: unknown): string {
   return name;
 }
 
-function normalizeNonNegativeAmount(
-  value: unknown,
-  fieldName: string,
-) {
+function normalizeNonNegativeAmount(value: unknown, fieldName: string) {
   if (value === undefined || value === null || value === "") {
     return toDecimal(0);
   }
@@ -74,10 +71,7 @@ function normalizeStatus(status?: string): SupplierStatus | undefined {
 
   const normalized = status.toUpperCase();
 
-  if (
-    normalized !== "ACTIVE" &&
-    normalized !== "ARCHIVED"
-  ) {
+  if (normalized !== "ACTIVE" && normalized !== "ARCHIVED") {
     throw new AppError("Invalid supplier status", 400);
   }
 
@@ -181,6 +175,7 @@ export async function listSuppliers(
 /**
  * Get one supplier and its recent purchase history.
  */
+
 export async function getSupplier(businessId: string, id: string) {
   const supplier = await prisma.supplier.findFirst({
     where: {
@@ -190,17 +185,92 @@ export async function getSupplier(businessId: string, id: string) {
     },
     include: {
       purchases: {
-        where: { deletedAt: null },
-        orderBy: { date: "desc" },
-        take: 20,
-        select: {
-          id: true,
-          billNumber: true,
-          date: true,
-          status: true,
-          grandTotal: true,
-          paidAmount: true,
-          balanceAmount: true,
+        where: {
+          deletedAt: null,
+        },
+        orderBy: [{ date: "desc" }, { id: "desc" }],
+        include: {
+          items: {
+            include: {
+              item: {
+                select: {
+                  id: true,
+                  name: true,
+                  sku: true,
+                  modelName: true,
+                  deviceCode: true,
+                  imageUrl: true,
+                  trackSerial: true,
+                  brand: {
+                    select: { name: true },
+                  },
+                  category: {
+                    select: { name: true },
+                  },
+                },
+              },
+              inventoryUnits: {
+                orderBy: {
+                  createdAt: "asc",
+                },
+                select: {
+                  id: true,
+                  businessId: true,
+                  itemCode: true,
+                  serialNumber: true,
+                  imei: true,
+                  barcode: true,
+                  status: true,
+                  business: {
+                    select: {
+                      id: true,
+                      name: true,
+                      storeCode: true,
+                    },
+                  },
+                  transferHistory: {
+                    orderBy: {
+                      createdAt: "asc",
+                    },
+                    select: {
+                      id: true,
+                      status: true,
+                      barcode: true,
+                      receivedAt: true,
+                      createdAt: true,
+                      transferItem: {
+                        select: {
+                          transfer: {
+                            select: {
+                              id: true,
+                              transferNumber: true,
+                              status: true,
+                              dispatchedAt: true,
+                              receivedAt: true,
+                              fromBusiness: {
+                                select: {
+                                  id: true,
+                                  name: true,
+                                  storeCode: true,
+                                },
+                              },
+                              toBusiness: {
+                                select: {
+                                  id: true,
+                                  name: true,
+                                  storeCode: true,
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
         },
       },
       paymentsOut: {
@@ -221,15 +291,117 @@ export async function getSupplier(businessId: string, id: string) {
     throw new AppError("Supplier not found", 404);
   }
 
-  const totalPurchase = supplier.purchases.reduce(
+  const completedPurchases = supplier.purchases.filter(
+    (purchase) =>
+      purchase.status !== "DRAFT" && purchase.status !== "CANCELLED",
+  );
+
+  const totalPurchase = completedPurchases.reduce(
     (sum, purchase) => sum + Number(purchase.grandTotal),
     0,
   );
 
+  const storeDistribution = new Map<
+    string,
+    {
+      businessId: string;
+      storeName: string;
+      storeCode: string;
+      totalUnits: number;
+      available: number;
+      sold: number;
+      inTransit: number;
+      returned: number;
+      damaged: number;
+      lost: number;
+      reserved: number;
+    }
+  >();
+
+  let totalPurchasedUnits = 0;
+
+  for (const purchase of completedPurchases) {
+    for (const line of purchase.items) {
+      totalPurchasedUnits += Number(line.quantity);
+
+      for (const unit of line.inventoryUnits) {
+        const store = unit.business;
+        if (!store) continue;
+
+        let summary = storeDistribution.get(store.id);
+
+        if (!summary) {
+          summary = {
+            businessId: store.id,
+            storeName: store.name,
+            storeCode: store.storeCode,
+            totalUnits: 0,
+            available: 0,
+            sold: 0,
+            inTransit: 0,
+            returned: 0,
+            damaged: 0,
+            lost: 0,
+            reserved: 0,
+          };
+
+          storeDistribution.set(store.id, summary);
+        }
+
+        summary.totalUnits += 1;
+
+        switch (unit.status) {
+          case "AVAILABLE":
+            summary.available += 1;
+            break;
+          case "SOLD":
+            summary.sold += 1;
+            break;
+          case "IN_TRANSIT":
+            summary.inTransit += 1;
+            break;
+          case "RETURNED":
+            summary.returned += 1;
+            break;
+          case "DAMAGED":
+            summary.damaged += 1;
+            break;
+          case "LOST":
+            summary.lost += 1;
+            break;
+          case "RESERVED":
+            summary.reserved += 1;
+            break;
+        }
+      }
+    }
+  }
+
   return {
     ...supplier,
     payable: Number(supplier.currentBalance),
-    totalPurchase,
+    totalBills: completedPurchases.length,
+
+    totalPurchasedUnits: completedPurchases.reduce(
+      (total, purchase) =>
+        total +
+        purchase.items.reduce(
+          (itemTotal, item) => itemTotal + Number(item.quantity),
+          0,
+        ),
+      0,
+    ),
+
+    trackedUnits: completedPurchases.reduce(
+      (total, purchase) =>
+        total +
+        purchase.items.reduce(
+          (itemTotal, item) => itemTotal + item.inventoryUnits.length,
+          0,
+        ),
+      0,
+    ),
+    storeDistribution: Array.from(storeDistribution.values()),
   };
 }
 
@@ -257,32 +429,35 @@ export async function createSupplier(
     throw new AppError("A supplier with this name already exists", 409);
   }
 
-  return prisma.$transaction(async (tx) => {
-    const supplier = await tx.supplier.create({
-      data: {
-        businessId,
-        ...supplierData,
-        openingBalance: openingBalance as any,
-        currentBalance: openingBalance as any,
-      },
-    });
+  return prisma.$transaction(
+    async (tx) => {
+      const supplier = await tx.supplier.create({
+        data: {
+          businessId,
+          ...supplierData,
+          openingBalance: openingBalance as any,
+          currentBalance: openingBalance as any,
+        },
+      });
 
-    await tx.auditLog.create({
-      data: {
-        businessId,
-        userId: userId || null,
-        action: "CREATE",
-        module: "suppliers",
-        recordId: supplier.id,
-        recordName: supplier.name,
-        details: JSON.stringify({
-          openingBalance: openingBalance.toString(),
-        }),
-      },
-    });
+      await tx.auditLog.create({
+        data: {
+          businessId,
+          userId: userId || null,
+          action: "CREATE",
+          module: "suppliers",
+          recordId: supplier.id,
+          recordName: supplier.name,
+          details: JSON.stringify({
+            openingBalance: openingBalance.toString(),
+          }),
+        },
+      });
 
-    return supplier;
-  }, { timeout: 10000 });
+      return supplier;
+    },
+    { timeout: 10000 },
+  );
 }
 
 export async function updateSupplier(
@@ -337,54 +512,57 @@ export async function updateSupplier(
     return existing;
   }
 
-  return prisma.$transaction(async (tx) => {
-    const current = await tx.supplier.findFirst({
-      where: { id, businessId, deletedAt: null },
-      select: { id: true, name: true },
-    });
-
-    if (!current) {
-      throw new AppError("Supplier not found", 404);
-    }
-
-    if (updateData.name) {
-      const duplicate = await tx.supplier.findFirst({
-        where: {
-          businessId,
-          deletedAt: null,
-          id: { not: id },
-          name: {
-            equals: String(updateData.name),
-            mode: "insensitive",
-          },
-        },
-        select: { id: true },
+  return prisma.$transaction(
+    async (tx) => {
+      const current = await tx.supplier.findFirst({
+        where: { id, businessId, deletedAt: null },
+        select: { id: true, name: true },
       });
 
-      if (duplicate) {
-        throw new AppError("A supplier with this name already exists", 409);
+      if (!current) {
+        throw new AppError("Supplier not found", 404);
       }
-    }
 
-    const supplier = await tx.supplier.update({
-      where: { id },
-      data: updateData as any,
-    });
+      if (updateData.name) {
+        const duplicate = await tx.supplier.findFirst({
+          where: {
+            businessId,
+            deletedAt: null,
+            id: { not: id },
+            name: {
+              equals: String(updateData.name),
+              mode: "insensitive",
+            },
+          },
+          select: { id: true },
+        });
 
-    await tx.auditLog.create({
-      data: {
-        businessId,
-        userId: userId || null,
-        action: "UPDATE",
-        module: "suppliers",
-        recordId: id,
-        recordName: supplier.name,
-        details: JSON.stringify({ fields: Object.keys(updateData) }),
-      },
-    });
+        if (duplicate) {
+          throw new AppError("A supplier with this name already exists", 409);
+        }
+      }
 
-    return supplier;
-  }, { timeout: 10000 });
+      const supplier = await tx.supplier.update({
+        where: { id },
+        data: updateData as any,
+      });
+
+      await tx.auditLog.create({
+        data: {
+          businessId,
+          userId: userId || null,
+          action: "UPDATE",
+          module: "suppliers",
+          recordId: id,
+          recordName: supplier.name,
+          details: JSON.stringify({ fields: Object.keys(updateData) }),
+        },
+      });
+
+      return supplier;
+    },
+    { timeout: 10000 },
+  );
 }
 
 export async function deleteSupplier(
@@ -409,7 +587,37 @@ export async function deleteSupplier(
   });
 
   if (hasPurchases > 0 || hasPayments > 0) {
-    return prisma.$transaction(async (tx) => {
+    return prisma.$transaction(
+      async (tx) => {
+        const result = await tx.supplier.updateMany({
+          where: { id, businessId, deletedAt: null },
+          data: { deletedAt: new Date(), status: "ARCHIVED" },
+        });
+
+        if (result.count !== 1) {
+          throw new AppError("Supplier was already archived", 409);
+        }
+
+        await tx.auditLog.create({
+          data: {
+            businessId,
+            userId: userId || null,
+            action: "DELETE",
+            module: "suppliers",
+            recordId: id,
+            recordName: existing.name,
+            details: JSON.stringify({ archived: true }),
+          },
+        });
+
+        return { message: "Supplier archived successfully" };
+      },
+      { timeout: 10000 },
+    );
+  }
+
+  return prisma.$transaction(
+    async (tx) => {
       const result = await tx.supplier.updateMany({
         where: { id, businessId, deletedAt: null },
         data: { deletedAt: new Date(), status: "ARCHIVED" },
@@ -432,31 +640,7 @@ export async function deleteSupplier(
       });
 
       return { message: "Supplier archived successfully" };
-    }, { timeout: 10000 });
-  }
-
-  return prisma.$transaction(async (tx) => {
-    const result = await tx.supplier.updateMany({
-      where: { id, businessId, deletedAt: null },
-      data: { deletedAt: new Date(), status: "ARCHIVED" },
-    });
-
-    if (result.count !== 1) {
-      throw new AppError("Supplier was already archived", 409);
-    }
-
-    await tx.auditLog.create({
-      data: {
-        businessId,
-        userId: userId || null,
-        action: "DELETE",
-        module: "suppliers",
-        recordId: id,
-        recordName: existing.name,
-        details: JSON.stringify({ archived: true }),
-      },
-    });
-
-    return { message: "Supplier archived successfully" };
-  }, { timeout: 10000 });
+    },
+    { timeout: 10000 },
+  );
 }

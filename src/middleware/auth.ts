@@ -48,12 +48,12 @@ export async function authenticate(
         message: "User not found or inactive",
       });
     }
-    if (user.authVersion !== payload.authVersion) {
-      return res.status(401).json({
-        success: false,
-        message: "Your session has expired. Please log in again.",
-      });
-    }
+if (user.authVersion !== payload.authVersion) {
+  return res.status(401).json({
+    success: false,
+    message: "Your session has expired. Please log in again.",
+  });
+}
     const member = await prisma.businessMember.findFirst({
       where: {
         id: payload.memberId,
