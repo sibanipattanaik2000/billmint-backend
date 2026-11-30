@@ -301,6 +301,8 @@ export async function getSupplier(businessId: string, id: string) {
     0,
   );
 
+  // Build supplier-wise distribution from historical transfer records.
+  // InventoryUnit.businessId only tells us the current location.
   const storeDistribution = new Map<
     string,
     {
@@ -308,74 +310,70 @@ export async function getSupplier(businessId: string, id: string) {
       storeName: string;
       storeCode: string;
       totalUnits: number;
-      available: number;
-      sold: number;
-      inTransit: number;
-      returned: number;
-      damaged: number;
-      lost: number;
-      reserved: number;
+      dispatched: number;
+      received: number;
+      pending: number;
+      lastDispatchedAt: Date | null;
     }
   >();
 
-  let totalPurchasedUnits = 0;
-
   for (const purchase of completedPurchases) {
     for (const line of purchase.items) {
-      totalPurchasedUnits += Number(line.quantity);
-
       for (const unit of line.inventoryUnits) {
-        const store = unit.business;
-        if (!store) continue;
+        for (const history of unit.transferHistory) {
+          const transfer = history.transferItem?.transfer;
+          const destination = transfer?.toBusiness;
 
-        let summary = storeDistribution.get(store.id);
+          if (!transfer || !destination || transfer.status === "CANCELLED") {
+            continue;
+          }
 
-        if (!summary) {
-          summary = {
-            businessId: store.id,
-            storeName: store.name,
-            storeCode: store.storeCode,
-            totalUnits: 0,
-            available: 0,
-            sold: 0,
-            inTransit: 0,
-            returned: 0,
-            damaged: 0,
-            lost: 0,
-            reserved: 0,
-          };
+          let summary = storeDistribution.get(destination.id);
 
-          storeDistribution.set(store.id, summary);
-        }
+          if (!summary) {
+            summary = {
+              businessId: destination.id,
+              storeName: destination.name,
+              storeCode: destination.storeCode,
+              totalUnits: 0,
+              dispatched: 0,
+              received: 0,
+              pending: 0,
+              lastDispatchedAt: null,
+            };
 
-        summary.totalUnits += 1;
+            storeDistribution.set(destination.id, summary);
+          }
 
-        switch (unit.status) {
-          case "AVAILABLE":
-            summary.available += 1;
-            break;
-          case "SOLD":
-            summary.sold += 1;
-            break;
-          case "IN_TRANSIT":
-            summary.inTransit += 1;
-            break;
-          case "RETURNED":
-            summary.returned += 1;
-            break;
-          case "DAMAGED":
-            summary.damaged += 1;
-            break;
-          case "LOST":
-            summary.lost += 1;
-            break;
-          case "RESERVED":
-            summary.reserved += 1;
-            break;
+          // Each StockTransferUnit record represents one dispatch event.
+          // Repeated transfers of the same device are counted separately.
+          summary.totalUnits += 1;
+          summary.dispatched += 1;
+
+          if (history.status === "RECEIVED") {
+            summary.received += 1;
+          } else {
+            summary.pending += 1;
+          }
+
+          const dispatchedAt = transfer.dispatchedAt ?? history.createdAt;
+
+          if (
+            dispatchedAt &&
+            (!summary.lastDispatchedAt ||
+              dispatchedAt > summary.lastDispatchedAt)
+          ) {
+            summary.lastDispatchedAt = dispatchedAt;
+          }
         }
       }
     }
   }
+
+  const totalDispatchedUnits = Array.from(storeDistribution.values()).reduce(
+    (total, store) => total + store.dispatched,
+    0,
+  );
 
   return {
     ...supplier,
@@ -401,7 +399,10 @@ export async function getSupplier(businessId: string, id: string) {
         ),
       0,
     ),
-    storeDistribution: Array.from(storeDistribution.values()),
+    totalDispatchedUnits,
+    storeDistribution: Array.from(storeDistribution.values()).sort((a, b) =>
+      a.storeName.localeCompare(b.storeName),
+    ),
   };
 }
 
