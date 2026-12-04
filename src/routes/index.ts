@@ -1,6 +1,8 @@
 import { Router, Response } from "express";
 import storesRoutes from "./stores.routes";
 import authRoutes from "./auth.routes";
+import itemImagesRoutes from "./item-images.routes";
+import * as mastersService from "../services/masters.service";
 import {
   authenticate,
   requirePermission,
@@ -114,6 +116,7 @@ router.use("/cash-bank", cashBankStatementRoutes);
 router.use("/business-settings", businessSettingsRoutes);
 router.use("/shelves", shelvesRoutes);
 router.use("/stores", storesRoutes);
+router.use("/item-images", itemImagesRoutes);
 /* =========================================================
    DASHBOARD
 ========================================================= */
@@ -237,6 +240,20 @@ router.delete(
       req.businessId!,
       id,
       req.user?.userId,
+    );
+
+    res.json({
+      success: true,
+      data,
+    });
+  }),
+);
+router.get(
+  "/item-masters",
+  authenticate,
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const data = await mastersService.getItemMasters(
+      req.businessId!,
     );
 
     res.json({

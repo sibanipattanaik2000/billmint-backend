@@ -342,55 +342,60 @@ model Unit {
 }
 
 model Item {
-  id                     String                @id @default(uuid())
-  businessId             String
-  name                   String
-  modelName              String?
-  sku                    String?
-  barcode                String?
-  imei                   String?
-  deviceCode             String?
-  categoryId             String?
-  brandId                String?
-  unitId                 String?
-  description            String?
-  purchasePrice          Decimal               @default(0) @db.Decimal(18, 2)
-  salePrice              Decimal               @default(0) @db.Decimal(18, 2)
-  mrp                    Decimal?              @db.Decimal(18, 2)
-  openingStock           Decimal               @default(0) @db.Decimal(18, 3)
-  currentStock           Decimal               @default(0) @db.Decimal(18, 3)
-  minimumStock           Decimal               @default(0) @db.Decimal(18, 3)
-  gstRate                Decimal               @default(18) @db.Decimal(5, 2)
-  hsnSac                 String?
-  discountPercent        Decimal               @default(0) @db.Decimal(5, 2)
-  supplierId             String?
-  imageUrl               String?
-  trackBatch             Boolean               @default(false)
-  trackSerial            Boolean               @default(false)
-  trackExpiry            Boolean               @default(false)
-  status                 ItemStatus            @default(ACTIVE)
-  createdAt              DateTime              @default(now())
-  updatedAt              DateTime              @updatedAt
-  deletedAt              DateTime?
-  sourceStoreCode        String?
-  challanItems           DeliveryChallanItem[]
-  brand                  Brand?                @relation(fields: [brandId], references: [id])
-  business               Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  category               ItemCategory?         @relation(fields: [categoryId], references: [id])
-  supplier               Supplier?             @relation(fields: [supplierId], references: [id])
-  unit                   Unit?                 @relation(fields: [unitId], references: [id])
-  transfersAsSource      StockTransferItem[]   @relation("TransferSourceItem")
-  transfersAsDestination StockTransferItem[]   @relation("TransferDestinationItem")
-  purchaseItems          PurchaseItem[]
-  purchaseReturnItems    PurchaseReturnItem[]
-  quotationItems         QuotationItem[]
-  saleItems              SaleItem[]
-  saleReturnItems        SaleReturnItem[]
-  stockAdjustments       StockAdjustment[]
-  inventoryUnits         InventoryUnit[]
-  stockMovements         StockMovement[]
-  shelfStocks            ShelfStock[]
-  shelfMovements         ShelfMovement[]
+  id                       String                @id @default(uuid())
+  businessId               String
+  name                     String
+  modelName                String?
+  sku                      String?
+  barcode                  String?
+  imei                     String?
+  deviceCode               String?
+  categoryId               String?
+  brandId                  String?
+  unitId                   String?
+  description              String?
+  purchasePrice            Decimal               @default(0) @db.Decimal(18, 2)
+  salePrice                Decimal               @default(0) @db.Decimal(18, 2)
+  mrp                      Decimal?              @db.Decimal(18, 2)
+  openingStock             Decimal               @default(0) @db.Decimal(18, 3)
+  currentStock             Decimal               @default(0) @db.Decimal(18, 3)
+  minimumStock             Decimal               @default(0) @db.Decimal(18, 3)
+  gstRate                  Decimal               @default(18) @db.Decimal(5, 2)
+  hsnSac                   String?
+  discountPercent          Decimal               @default(0) @db.Decimal(5, 2)
+  supplierId               String?
+  imageUrl                 String?
+  trackBatch               Boolean               @default(false)
+  trackSerial              Boolean               @default(false)
+  trackExpiry              Boolean               @default(false)
+  status                   ItemStatus            @default(ACTIVE)
+  createdAt                DateTime              @default(now())
+  updatedAt                DateTime              @updatedAt
+  deletedAt                DateTime?
+  sourceStoreCode          String?
+  challanItems             DeliveryChallanItem[]
+  brand                    Brand?                @relation(fields: [brandId], references: [id])
+  business                 Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  category                 ItemCategory?         @relation(fields: [categoryId], references: [id])
+  supplier                 Supplier?             @relation(fields: [supplierId], references: [id])
+  unit                     Unit?                 @relation(fields: [unitId], references: [id])
+  transfersAsSource        StockTransferItem[]   @relation("TransferSourceItem")
+  transfersAsDestination   StockTransferItem[]   @relation("TransferDestinationItem")
+  purchaseItems            PurchaseItem[]
+  purchaseReturnItems      PurchaseReturnItem[]
+  quotationItems           QuotationItem[]
+  saleItems                SaleItem[]
+  saleReturnItems          SaleReturnItem[]
+  stockAdjustments         StockAdjustment[]
+  inventoryUnits           InventoryUnit[]
+  stockMovements           StockMovement[]
+  shelfStocks              ShelfStock[]
+  shelfMovements           ShelfMovement[]
+  wholesalePrice           Decimal               @default(0) @db.Decimal(18, 2)
+  salePriceIncludesTax     Boolean               @default(true)
+  purchasePriceIncludesTax Boolean               @default(false)
+  onlineStoreEnabled       Boolean               @default(false)
+  onlineStoreDescription   String?
 
   @@unique([businessId, sku])
   @@unique([businessId, barcode])

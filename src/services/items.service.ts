@@ -411,7 +411,19 @@ export async function createItem(
           sku,
           barcode,
           imei,
+          wholesalePrice: toDecimal(data.wholesalePrice ?? 0) as any,
 
+          salePriceIncludesTax: data.salePriceIncludesTax ?? true,
+
+          purchasePriceIncludesTax: data.purchasePriceIncludesTax ?? false,
+
+          imageUrl: normalizeOptionalString(data.imageUrl),
+
+          onlineStoreEnabled: Boolean(data.onlineStoreEnabled),
+
+          onlineStoreDescription: normalizeOptionalString(
+            data.onlineStoreDescription,
+          ),
           categoryId: data.categoryId || null,
 
           brandId: data.brandId || null,
@@ -840,7 +852,7 @@ export async function updateItem(
           sku,
           barcode,
           imei,
-
+          
           categoryId:
             data.categoryId !== undefined
               ? data.categoryId
@@ -917,6 +929,35 @@ export async function updateItem(
             data.trackExpiry !== undefined
               ? Boolean(data.trackExpiry)
               : existing.trackExpiry,
+                        wholesalePrice:
+            data.wholesalePrice !== undefined
+              ? (toDecimal(data.wholesalePrice) as any)
+              : existing.wholesalePrice,
+
+          salePriceIncludesTax:
+            data.salePriceIncludesTax !== undefined
+              ? data.salePriceIncludesTax
+              : existing.salePriceIncludesTax,
+
+          purchasePriceIncludesTax:
+            data.purchasePriceIncludesTax !== undefined
+              ? data.purchasePriceIncludesTax
+              : existing.purchasePriceIncludesTax,
+
+          imageUrl:
+            data.imageUrl !== undefined
+              ? normalizeOptionalString(data.imageUrl)
+              : existing.imageUrl,
+
+          onlineStoreEnabled:
+            data.onlineStoreEnabled !== undefined
+              ? Boolean(data.onlineStoreEnabled)
+              : existing.onlineStoreEnabled,
+
+          onlineStoreDescription:
+            data.onlineStoreDescription !== undefined
+              ? normalizeOptionalString(data.onlineStoreDescription)
+              : existing.onlineStoreDescription,
         },
       });
 
@@ -1080,7 +1121,6 @@ export async function deleteItem(
     BARCODE SEARCH
   ========================================================= */
 
-
 export async function searchByBarcode(businessId: string, barcode: string) {
   const normalized = barcode.trim();
 
@@ -1177,7 +1217,6 @@ export async function searchByBarcode(businessId: string, barcode: string) {
 
   return item;
 }
-
 
 /* =========================================================
     ITEM CODE / SKU SEARCH

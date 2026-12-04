@@ -86,7 +86,7 @@ export const itemSchema = z.object({
 
   // Optional code assigned to an individual physical device.
   deviceCode: z.string().trim().max(100).optional().or(z.literal("")),
-    // Source/vendor code assigned to this physical inventory unit.
+  // Source/vendor code assigned to this physical inventory unit.
   sourceCode: z.string().trim().max(100).optional().or(z.literal("")),
   // IMEI is optional at the generic schema level because
   // services can also be non-serialized products/services.
@@ -129,6 +129,22 @@ export const itemSchema = z.object({
   trackSerial: z.boolean().default(false),
 
   trackExpiry: z.boolean().default(false),
+  wholesalePrice: z.coerce.number().finite().min(0).default(0),
+
+  salePriceIncludesTax: z.boolean().default(true),
+
+  purchasePriceIncludesTax: z.boolean().default(false),
+
+  imageUrl: z.string().url().optional().nullable(),
+
+  onlineStoreEnabled: z.boolean().default(false),
+
+  onlineStoreDescription: z
+    .string()
+    .trim()
+    .max(2000)
+    .optional()
+    .or(z.literal("")),
   sourceStoreCode: z
     .string()
     .trim()
