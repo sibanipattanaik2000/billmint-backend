@@ -673,7 +673,11 @@ model Sale {
   inventoryUnits InventoryUnit[]
   business       Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
   customer       Customer?             @relation(fields: [customerId], references: [id])
-
+  exchangeValue       Decimal @default(0) @db.Decimal(18, 2)
+  exchangeDeviceName  String?
+  exchangeImei        String?
+  exchangeCondition   String?
+  exchangeNotes       String?
   @@unique([businessId, invoiceNumber])
   @@index([businessId])
   @@index([customerId])

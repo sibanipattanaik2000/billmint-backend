@@ -595,7 +595,7 @@ export async function getPaymentCollectionReport(
 ) {
   const range = dateFilter(filters);
 
-  const [payments, otherIncomes] = await Promise.all([
+  const [payments, otherIncomes, exchangeSales] = await Promise.all([
     prisma.paymentIn.findMany({
       where: {
         businessId,
@@ -647,10 +647,45 @@ export async function getPaymentCollectionReport(
       orderBy: [{ date: "desc" }, { createdAt: "desc" }],
       take: 20000,
     }),
+    prisma.sale.findMany({
+      where: {
+        businessId,
+        deletedAt: null,
+        status: {
+          notIn: ["DRAFT", "CANCELLED"],
+        },
+        exchangeValue: {
+          gt: 0,
+        },
+        ...(range ? { date: range } : {}),
+      },
+      select: {
+        id: true,
+        date: true,
+        invoiceNumber: true,
+        exchangeValue: true,
+        exchangeDeviceName: true,
+        exchangeImei: true,
+        exchangeCondition: true,
+        exchangeNotes: true,
+        customer: {
+          select: {
+            name: true,
+          },
+        },
+      },
+      orderBy: [{ date: "desc" }, { createdAt: "desc" }],
+      take: 20000,
+    }),
   ]);
 
-  type CollectionMethod = "Cash" | "UPI" | "Card" | "Bank" | "Other";
-
+  type CollectionMethod =
+    | "Cash"
+    | "UPI"
+    | "Card"
+    | "Bank"
+    | "Other"
+    | "Exchange";
   function classifyMethod(value: string | null | undefined): CollectionMethod {
     const method = String(value ?? "")
       .trim()
@@ -734,6 +769,22 @@ export async function getPaymentCollectionReport(
       description: income.description ?? income.notes ?? "Other income receipt",
       amount: money(income.amount),
     })),
+    ...exchangeSales.map((sale) => ({
+      id: `exchange-${sale.id}`,
+      date: sale.date,
+      source: "Exchange Received",
+      partyOrCategory: sale.customer?.name ?? "Walk-in / Unspecified",
+      invoiceNumbers: sale.invoiceNumber,
+      paymentMethod: "Exchange",
+      method: "Exchange" as const,
+      bankAccountName: "",
+      reference: sale.exchangeImei ?? "",
+      description:
+        [sale.exchangeDeviceName, sale.exchangeCondition, sale.exchangeNotes]
+          .filter(Boolean)
+          .join(" · ") || "Old device received in exchange",
+      amount: money(sale.exchangeValue),
+    })),
   ].sort((a, b) => {
     const dateDifference =
       new Date(b.date).getTime() - new Date(a.date).getTime();
@@ -747,19 +798,26 @@ export async function getPaymentCollectionReport(
     card: 0,
     bank: 0,
     other: 0,
+    exchange: 0,
+    moneyCollected: 0,
     total: 0,
   };
 
   for (const row of rows) {
-    if (row.method === "Cash") totals.cash += row.amount;
-    else if (row.method === "UPI") totals.upi += row.amount;
-    else if (row.method === "Card") totals.card += row.amount;
-    else if (row.method === "Bank") totals.bank += row.amount;
-    else totals.other += row.amount;
+    if (row.method === "Exchange") {
+      totals.exchange += row.amount;
+    } else {
+      if (row.method === "Cash") totals.cash += row.amount;
+      else if (row.method === "UPI") totals.upi += row.amount;
+      else if (row.method === "Card") totals.card += row.amount;
+      else if (row.method === "Bank") totals.bank += row.amount;
+      else totals.other += row.amount;
+
+      totals.moneyCollected += row.amount;
+    }
 
     totals.total += row.amount;
   }
-
   return {
     summary: {
       cash: roundMoney(totals.cash),
@@ -767,10 +825,13 @@ export async function getPaymentCollectionReport(
       card: roundMoney(totals.card),
       bank: roundMoney(totals.bank),
       other: roundMoney(totals.other),
+      exchange: roundMoney(totals.exchange),
+      moneyCollected: roundMoney(totals.moneyCollected),
       total: roundMoney(totals.total),
       paymentCount: rows.length,
       customerPaymentCount: payments.length,
       otherIncomeCount: otherIncomes.length,
+      exchangeCount: exchangeSales.length,
     },
     data: rows.map((row) => ({
       ...row,

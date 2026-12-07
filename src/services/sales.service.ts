@@ -37,10 +37,16 @@ interface CreateSaleInput {
   items: SaleItemInput[];
   paymentMethod?: string;
   paidAmount?: number;
+  bankAccountId?: string | null;
   notes?: string;
   terms?: string;
   status?: string;
   createdById?: string;
+  exchangeValue?: number;
+  exchangeDeviceName?: string;
+  exchangeImei?: string;
+  exchangeCondition?: string;
+  exchangeNotes?: string;
 }
 
 type CalculatedSaleLine = ReturnType<typeof calculateLineItem> & {
@@ -533,16 +539,32 @@ export async function createSale(businessId: string, input: CreateSaleInput) {
       const totals = calculateInvoiceTotals(lineCalcs);
 
       const paidAmount = toDecimal(input.paidAmount ?? 0);
+      const exchangeValue = toDecimal(input.exchangeValue ?? 0);
 
       if (paidAmount.lt(0)) {
-        throw new AppError("Paid amount cannot be negative", 400);
+        throw new AppError("Received amount cannot be negative", 400);
       }
 
-      if (paidAmount.gt(totals.grandTotal)) {
-        throw new AppError("Paid amount cannot exceed invoice total", 400);
+      if (exchangeValue.lt(0)) {
+        throw new AppError("Exchange value cannot be negative", 400);
       }
 
-      const balanceAmount = roundMoney(totals.grandTotal.minus(paidAmount));
+      if (exchangeValue.gt(totals.grandTotal)) {
+        throw new AppError("Exchange value cannot exceed invoice total", 400);
+      }
+
+      const payableAfterExchange = roundMoney(
+        totals.grandTotal.minus(exchangeValue),
+      );
+
+      if (paidAmount.gt(payableAfterExchange)) {
+        throw new AppError(
+          "Received amount cannot exceed the amount payable after exchange",
+          400,
+        );
+      }
+
+      const balanceAmount = roundMoney(payableAfterExchange.minus(paidAmount));
 
       /* =====================================================
          STATUS
@@ -551,9 +573,9 @@ export async function createSale(businessId: string, input: CreateSaleInput) {
       let status = input.status || "UNPAID";
 
       if (status !== "DRAFT") {
-        if (paidAmount.gte(totals.grandTotal) && totals.grandTotal.gt(0)) {
+        if (balanceAmount.lte(0) && totals.grandTotal.gt(0)) {
           status = "PAID";
-        } else if (paidAmount.gt(0)) {
+        } else if (exchangeValue.gt(0) || paidAmount.gt(0)) {
           status = "PARTIALLY_PAID";
         } else {
           status = "UNPAID";
@@ -573,7 +595,6 @@ export async function createSale(businessId: string, input: CreateSaleInput) {
       const created = await tx.sale.create({
         data: {
           businessId,
-
           sellerStoreCode: business.storeCode,
           sellerBusinessName: business.name,
           sellerOwnerName: business.ownerName,
@@ -586,79 +607,48 @@ export async function createSale(businessId: string, input: CreateSaleInput) {
           sellerPinCode: business.pinCode,
           sellerCountry: business.country,
           sellerLogoUrl: business.logoUrl,
-
+          exchangeValue: exchangeValue as any,
+          exchangeDeviceName: input.exchangeDeviceName?.trim() || null,
+          exchangeImei: input.exchangeImei?.trim() || null,
+          exchangeCondition: input.exchangeCondition || null,
+          exchangeNotes: input.exchangeNotes?.trim() || null,
           invoiceNumber,
-
           customerId: input.customerId || null,
-
           date: input.date || new Date(),
-
           dueDate: input.dueDate || null,
-
           status: status as any,
-
           placeOfSupply: input.placeOfSupply || customerState || business.state,
-
           isInterState,
-
           subtotal: totals.subtotal as any,
-
           discountAmount: totals.discountAmount as any,
-
           taxableAmount: totals.taxableAmount as any,
-
           cgstAmount: totals.cgstAmount as any,
-
           sgstAmount: totals.sgstAmount as any,
-
           igstAmount: totals.igstAmount as any,
-
           cessAmount: totals.cessAmount as any,
-
           roundOff: totals.roundOff as any,
-
           grandTotal: totals.grandTotal as any,
-
           paidAmount: paidAmount as any,
-
           balanceAmount: balanceAmount as any,
-
           paymentMethod: input.paymentMethod || null,
-
           notes: input.notes || null,
-
           terms: input.terms || null,
-
           createdById: input.createdById || null,
-
           items: {
             create: lineCalcs.map((lc) => ({
               itemId: lc.itemId || null,
-
               itemName: lc.itemName,
-
               hsnSac: lc.hsnSac || null,
-
               quantity: lc.quantity as any,
-
               unit: lc.unit || null,
-
               rate: lc.rate as any,
-
               discountPercent: lc.discountPercent as any,
-
               discountAmount: lc.discountAmount as any,
-
               taxableAmount: lc.taxableAmount as any,
-
               gstRate: lc.gstRate as any,
-
               cgstAmount: lc.cgstAmount as any,
-
               sgstAmount: lc.sgstAmount as any,
-
               igstAmount: lc.igstAmount as any,
-
               amount: lc.amount as any,
             })),
           },
@@ -993,30 +983,63 @@ export async function createSale(businessId: string, input: CreateSaleInput) {
           });
         }
 
-        /* ===================================================
-           PAYMENT
-        =================================================== */
+        /* =====================================================
+   PAYMENT RECEIPT + CASH/BANK LEDGER
+===================================================== */
 
         if (paidAmount.gt(0)) {
+          const paymentMethod = String(input.paymentMethod || "cash")
+            .trim()
+            .toLowerCase();
+
+          let bankAccountId = input.bankAccountId || null;
+
+          // Cash payments should use the configured cash account.
+          if (paymentMethod === "cash") {
+            const cashAccount = await tx.bankAccount.findFirst({
+              where: {
+                businessId,
+                isCash: true,
+                status: "ACTIVE",
+              },
+              select: { id: true },
+            });
+
+            bankAccountId = cashAccount?.id ?? null;
+          }
+
+          // Validate any explicitly selected bank account.
+          if (bankAccountId) {
+            const account = await tx.bankAccount.findFirst({
+              where: {
+                id: bankAccountId,
+                businessId,
+                status: "ACTIVE",
+              },
+              select: { id: true },
+            });
+
+            if (!account) {
+              throw new AppError(
+                "Selected cash/bank account was not found or is inactive.",
+                400,
+              );
+            }
+          }
+
           const payment = await tx.paymentIn.create({
             data: {
               businessId,
-
               customerId: input.customerId || null,
-
               amount: paidAmount as any,
-
               date: input.date || new Date(),
-
-              paymentMethod: input.paymentMethod || "cash",
-
+              paymentMethod,
+              bankAccountId,
               createdById: input.createdById || null,
-
               allocations: {
                 create: [
                   {
                     saleId: created.id,
-
                     amount: paidAmount as any,
                   },
                 ],
@@ -1024,54 +1047,33 @@ export async function createSale(businessId: string, input: CreateSaleInput) {
             },
           });
 
-          /* ===============================================
-             CASH ACCOUNT
-          =============================================== */
-
-          if (input.paymentMethod === "cash" || !input.paymentMethod) {
-            const cashAccount = await tx.bankAccount.findFirst({
-              where: {
-                businessId,
-                isCash: true,
-                status: "ACTIVE",
+          // Update the selected account and record its ledger transaction.
+          if (bankAccountId) {
+            const updatedAccount = await tx.bankAccount.update({
+              where: { id: bankAccountId },
+              data: {
+                currentBalance: {
+                  increment: paidAmount as any,
+                },
+              },
+              select: {
+                currentBalance: true,
               },
             });
 
-            if (cashAccount) {
-              const newBalance = toDecimal(cashAccount.currentBalance).plus(
-                paidAmount,
-              );
-
-              await tx.bankAccount.update({
-                where: {
-                  id: cashAccount.id,
-                },
-
-                data: {
-                  currentBalance: newBalance as any,
-                },
-              });
-
-              await tx.bankTransaction.create({
-                data: {
-                  businessId,
-
-                  bankAccountId: cashAccount.id,
-
-                  type: "RECEIPT",
-
-                  amount: paidAmount as any,
-
-                  balance: newBalance as any,
-
-                  referenceType: "payment_in",
-
-                  referenceId: payment.id,
-
-                  description: `Payment for ${invoiceNumber}`,
-                },
-              });
-            }
+            await tx.bankTransaction.create({
+              data: {
+                businessId,
+                bankAccountId,
+                type: "RECEIPT",
+                amount: paidAmount as any,
+                balance: updatedAccount.currentBalance,
+                date: input.date || new Date(),
+                referenceType: "payment_in",
+                referenceId: payment.id,
+                description: `Payment for ${invoiceNumber} (${paymentMethod})`,
+              },
+            });
           }
         }
       }

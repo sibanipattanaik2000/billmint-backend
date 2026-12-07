@@ -180,7 +180,7 @@ export const saleSchema = z.object({
   customerId: z.string().uuid().optional().nullable(),
 
   date: z.coerce.date().optional(),
-
+  bankAccountId: z.string().uuid().nullable().optional(),
   dueDate: z.coerce.date().optional().nullable(),
 
   placeOfSupply: z.string().trim().max(100).optional().or(z.literal("")),
@@ -206,7 +206,17 @@ export const saleSchema = z.object({
   paymentMethod: z.string().trim().max(50).optional().or(z.literal("")),
 
   paidAmount: z.coerce.number().finite().min(0).default(0),
+  exchangeValue: z.coerce.number().finite().min(0).default(0),
 
+  exchangeDeviceName: z.string().trim().max(200).optional().or(z.literal("")),
+
+  exchangeImei: z.string().trim().max(15).optional().or(z.literal("")),
+
+  exchangeCondition: z
+    .enum(["LIKE_NEW", "EXCELLENT", "GOOD", "FAIR", "DAMAGED"])
+    .optional(),
+
+  exchangeNotes: z.string().trim().max(1000).optional().or(z.literal("")),
   notes: z.string().max(5000).optional().or(z.literal("")),
 
   terms: z.string().max(5000).optional().or(z.literal("")),
