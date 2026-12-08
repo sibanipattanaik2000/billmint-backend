@@ -73,6 +73,7 @@ export async function getSaleSummary(
     prisma.sale.count({ where }),
     prisma.sale.findMany({
       where,
+
       select: {
         id: true,
         invoiceNumber: true,
@@ -81,10 +82,26 @@ export async function getSaleSummary(
         grandTotal: true,
         paidAmount: true,
         balanceAmount: true,
+
         customer: {
           select: {
             name: true,
             phone: true,
+          },
+        },
+
+        payments: {
+          select: {
+            paymentIn: {
+              select: {
+                customer: {
+                  select: {
+                    name: true,
+                    phone: true,
+                  },
+                },
+              },
+            },
           },
         },
       },
@@ -113,16 +130,24 @@ export async function getSaleSummary(
   }
 
   return {
-    records: invoices.map((invoice) => ({
-      invoiceNumber: invoice.invoiceNumber,
-      date: invoice.date,
-      status: invoice.status,
-      customerName: invoice.customer?.name ?? "Walk-in Customer",
-      customerPhone: invoice.customer?.phone ?? "",
-      grandTotal: money(invoice.grandTotal),
-      paidAmount: money(invoice.paidAmount),
-      balanceAmount: money(invoice.balanceAmount),
-    })),
+    records: invoices.map((invoice) => {
+      const receiptCustomer = invoice.payments
+        .map((allocation) => allocation.paymentIn.customer)
+        .find((customer) => customer !== null);
+
+      const customer = invoice.customer ?? receiptCustomer ?? null;
+
+      return {
+        invoiceNumber: invoice.invoiceNumber,
+        date: invoice.date,
+        status: invoice.status,
+        customerName: customer?.name ?? "Walk-in Customer",
+        customerPhone: customer?.phone ?? "",
+        grandTotal: money(invoice.grandTotal),
+        paidAmount: money(invoice.paidAmount),
+        balanceAmount: money(invoice.balanceAmount),
+      };
+    }),
 
     summary: {
       invoiceCount: count,
@@ -153,6 +178,7 @@ export async function getPartyWiseSales(
 ) {
   const sales = await prisma.sale.findMany({
     where: invoiceWhere(businessId, filters),
+
     select: {
       customerId: true,
       invoiceNumber: true,
@@ -161,11 +187,27 @@ export async function getPartyWiseSales(
       grandTotal: true,
       paidAmount: true,
       balanceAmount: true,
+
       customer: {
         select: {
           id: true,
           name: true,
           phone: true,
+        },
+      },
+
+      payments: {
+        select: {
+          paymentIn: {
+            select: {
+              customer: {
+                select: {
+                  name: true,
+                  phone: true,
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -185,11 +227,18 @@ export async function getPartyWiseSales(
   >();
 
   for (const sale of sales) {
+    const receiptCustomer = sale.payments
+      .map((allocation) => allocation.paymentIn.customer)
+      .find((customer) => customer !== null);
+
+    const customer = sale.customer ?? receiptCustomer ?? null;
+
     const key = sale.customerId ?? "__walk_in__";
+
     const current = grouped.get(key) ?? {
       customerId: sale.customerId,
-      customerName: sale.customer?.name ?? "Walk-in Customer",
-      phone: sale.customer?.phone ?? null,
+      customerName: customer?.name ?? "Walk-in Customer",
+      phone: customer?.phone ?? null,
       invoiceCount: 0,
       totalSales: 0,
       paidAmount: 0,
@@ -200,6 +249,7 @@ export async function getPartyWiseSales(
     current.totalSales += money(sale.grandTotal);
     current.paidAmount += money(sale.paidAmount);
     current.balanceAmount += money(sale.balanceAmount);
+
     grouped.set(key, current);
   }
 
