@@ -81,9 +81,14 @@ export async function getSaleSummary(
         grandTotal: true,
         paidAmount: true,
         balanceAmount: true,
+        customer: {
+          select: {
+            name: true,
+            phone: true,
+          },
+        },
       },
       orderBy: { date: "desc" },
-      take: 5000,
     }),
   ]);
 
@@ -108,6 +113,17 @@ export async function getSaleSummary(
   }
 
   return {
+    records: invoices.map((invoice) => ({
+      invoiceNumber: invoice.invoiceNumber,
+      date: invoice.date,
+      status: invoice.status,
+      customerName: invoice.customer?.name ?? "Walk-in Customer",
+      customerPhone: invoice.customer?.phone ?? "",
+      grandTotal: money(invoice.grandTotal),
+      paidAmount: money(invoice.paidAmount),
+      balanceAmount: money(invoice.balanceAmount),
+    })),
+
     summary: {
       invoiceCount: count,
       subtotal: money(totals.subtotal),
@@ -139,11 +155,18 @@ export async function getPartyWiseSales(
     where: invoiceWhere(businessId, filters),
     select: {
       customerId: true,
+      invoiceNumber: true,
+      date: true,
+      status: true,
       grandTotal: true,
       paidAmount: true,
       balanceAmount: true,
       customer: {
-        select: { id: true, name: true, phone: true },
+        select: {
+          id: true,
+          name: true,
+          phone: true,
+        },
       },
     },
   });
@@ -180,14 +203,27 @@ export async function getPartyWiseSales(
     grouped.set(key, current);
   }
 
-  return Array.from(grouped.values())
-    .map((entry) => ({
-      ...entry,
-      totalSales: roundMoney(entry.totalSales),
-      paidAmount: roundMoney(entry.paidAmount),
-      balanceAmount: roundMoney(entry.balanceAmount),
-    }))
-    .sort((a, b) => b.totalSales - a.totalSales);
+  return {
+    records: sales.map((sale) => ({
+      invoiceNumber: sale.invoiceNumber,
+      date: sale.date,
+      status: sale.status,
+      customerName: sale.customer?.name ?? "Walk-in Customer",
+      phone: sale.customer?.phone ?? "",
+      grandTotal: money(sale.grandTotal),
+      paidAmount: money(sale.paidAmount),
+      balanceAmount: money(sale.balanceAmount),
+    })),
+
+    data: Array.from(grouped.values())
+      .map((entry) => ({
+        ...entry,
+        totalSales: roundMoney(entry.totalSales),
+        paidAmount: roundMoney(entry.paidAmount),
+        balanceAmount: roundMoney(entry.balanceAmount),
+      }))
+      .sort((a, b) => b.totalSales - a.totalSales),
+  };
 }
 
 /** Item-wise quantities and sales totals from completed invoices. */
@@ -206,10 +242,17 @@ export async function getItemWiseSales(
       taxableAmount: true,
       amount: true,
       sale: {
-        select: { date: true },
+        select: {
+          invoiceNumber: true,
+          date: true,
+          customer: {
+            select: {
+              name: true,
+            },
+          },
+        },
       },
     },
-    take: 20000,
     orderBy: { sale: { date: "desc" } },
   });
 
@@ -243,14 +286,26 @@ export async function getItemWiseSales(
     grouped.set(key, current);
   }
 
-  return Array.from(grouped.values())
-    .map((entry) => ({
-      ...entry,
-      quantitySold: Number(entry.quantitySold.toFixed(3)),
-      taxableAmount: roundMoney(entry.taxableAmount),
-      salesAmount: roundMoney(entry.salesAmount),
-    }))
-    .sort((a, b) => b.salesAmount - a.salesAmount);
+  return {
+    records: items.map((line) => ({
+      invoiceNumber: line.sale.invoiceNumber,
+      date: line.sale.date,
+      customerName: line.sale.customer?.name ?? "Walk-in Customer",
+      itemName: line.itemName,
+      quantity: quantity(line.quantity),
+      taxableAmount: money(line.taxableAmount),
+      amount: money(line.amount),
+    })),
+
+    data: Array.from(grouped.values())
+      .map((entry) => ({
+        ...entry,
+        quantitySold: Number(entry.quantitySold.toFixed(3)),
+        taxableAmount: roundMoney(entry.taxableAmount),
+        salesAmount: roundMoney(entry.salesAmount),
+      }))
+      .sort((a, b) => b.salesAmount - a.salesAmount),
+  };
 }
 
 /** Purchase summary by supplier. */
@@ -290,7 +345,6 @@ export async function getPurchaseSummary(
         },
       },
       orderBy: { date: "desc" },
-      take: 5000,
     }),
   ]);
 
@@ -326,6 +380,15 @@ export async function getPurchaseSummary(
   }
 
   return {
+    records: purchases.map((purchase) => ({
+      billNumber: purchase.billNumber,
+      date: purchase.date,
+      supplierName: purchase.supplier?.name ?? "Unspecified Supplier",
+      grandTotal: money(purchase.grandTotal),
+      paidAmount: money(purchase.paidAmount),
+      balanceAmount: money(purchase.balanceAmount),
+    })),
+
     summary: {
       invoiceCount: count,
       subtotal: money(totals.subtotal),
@@ -477,7 +540,6 @@ export async function getReceivableReport(
       customer: { select: { id: true, name: true, phone: true } },
     },
     orderBy: [{ dueDate: "asc" }, { date: "asc" }],
-    take: 10000,
   });
 
   return {
@@ -512,7 +574,6 @@ export async function getPayableReport(
       supplier: { select: { id: true, name: true, phone: true } },
     },
     orderBy: [{ dueDate: "asc" }, { date: "asc" }],
-    take: 10000,
   });
 
   return {
@@ -545,7 +606,6 @@ export async function getExpenseReport(
       category: { select: { id: true, name: true } },
     },
     orderBy: { date: "desc" },
-    take: 10000,
   });
 
   const categories = new Map<
@@ -623,7 +683,6 @@ export async function getPaymentCollectionReport(
         },
       },
       orderBy: [{ date: "desc" }, { createdAt: "desc" }],
-      take: 20000,
     }),
 
     prisma.otherIncome.findMany({
@@ -645,7 +704,6 @@ export async function getPaymentCollectionReport(
         },
       },
       orderBy: [{ date: "desc" }, { createdAt: "desc" }],
-      take: 20000,
     }),
     prisma.sale.findMany({
       where: {
@@ -675,7 +733,6 @@ export async function getPaymentCollectionReport(
         },
       },
       orderBy: [{ date: "desc" }, { createdAt: "desc" }],
-      take: 20000,
     }),
   ]);
 
