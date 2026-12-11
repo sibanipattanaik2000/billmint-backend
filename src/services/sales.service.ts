@@ -35,13 +35,23 @@ interface CreateSaleInput {
   dueDate?: Date | null;
   placeOfSupply?: string;
   items: SaleItemInput[];
+
   paymentMethod?: string;
   paidAmount?: number;
   bankAccountId?: string | null;
+
+  paymentEntries?: Array<{
+    paymentMethod: string;
+    amount: number;
+    reference?: string;
+    bankAccountId?: string | null;
+  }>;
+
   notes?: string;
   terms?: string;
   status?: string;
   createdById?: string;
+
   exchangeValue?: number;
   exchangeDeviceName?: string;
   exchangeImei?: string;
@@ -538,12 +548,54 @@ export async function createSale(businessId: string, input: CreateSaleInput) {
 
       const totals = calculateInvoiceTotals(lineCalcs);
 
-      const paidAmount = toDecimal(input.paidAmount ?? 0);
       const exchangeValue = toDecimal(input.exchangeValue ?? 0);
 
-      if (paidAmount.lt(0)) {
-        throw new AppError("Received amount cannot be negative", 400);
+      // New multiple-payment format.
+      // If paymentEntries is absent, use the old single-payment format.
+      const paymentEntries =
+        input.paymentEntries && input.paymentEntries.length > 0
+          ? input.paymentEntries
+          : Number(input.paidAmount ?? 0) > 0
+            ? [
+                {
+                  paymentMethod: input.paymentMethod || "cash",
+                  amount: Number(input.paidAmount),
+                  reference: undefined,
+                  bankAccountId: input.bankAccountId ?? null,
+                },
+              ]
+            : [];
+
+      const allowedPaymentMethods = new Set([
+        "cash",
+        "upi",
+        "card",
+        "bank",
+        "other",
+      ]);
+
+      for (const entry of paymentEntries) {
+        const method = String(entry.paymentMethod || "").toLowerCase();
+
+        if (!allowedPaymentMethods.has(method)) {
+          throw new AppError(`Invalid payment method: ${method}`, 400);
+        }
+
+        if (
+          !Number.isFinite(Number(entry.amount)) ||
+          Number(entry.amount) <= 0
+        ) {
+          throw new AppError(
+            "Each payment amount must be greater than zero",
+            400,
+          );
+        }
       }
+
+      const paidAmount = paymentEntries.reduce(
+        (total, entry) => total.plus(toDecimal(entry.amount)),
+        toDecimal(0),
+      );
 
       if (exchangeValue.lt(0)) {
         throw new AppError("Exchange value cannot be negative", 400);
@@ -556,6 +608,10 @@ export async function createSale(businessId: string, input: CreateSaleInput) {
       const payableAfterExchange = roundMoney(
         totals.grandTotal.minus(exchangeValue),
       );
+
+      if (paidAmount.lt(0)) {
+        throw new AppError("Received amount cannot be negative", 400);
+      }
 
       if (paidAmount.gt(payableAfterExchange)) {
         throw new AppError(
@@ -630,7 +686,19 @@ export async function createSale(businessId: string, input: CreateSaleInput) {
           grandTotal: totals.grandTotal as any,
           paidAmount: paidAmount as any,
           balanceAmount: balanceAmount as any,
-          paymentMethod: input.paymentMethod || null,
+
+          paymentMethod: (() => {
+            const methods = Array.from(
+              new Set(
+                paymentEntries.map((entry) =>
+                  String(entry.paymentMethod).toLowerCase(),
+                ),
+              ),
+            );
+
+            if (methods.length > 1) return "multiple";
+            return methods[0] || input.paymentMethod || null;
+          })(),
           notes: input.notes || null,
           terms: input.terms || null,
           createdById: input.createdById || null,
@@ -987,14 +1055,17 @@ export async function createSale(businessId: string, input: CreateSaleInput) {
    PAYMENT RECEIPT + CASH/BANK LEDGER
 ===================================================== */
 
-        if (paidAmount.gt(0)) {
-          const paymentMethod = String(input.paymentMethod || "cash")
+        for (const entry of paymentEntries) {
+          const paymentMethod = String(entry.paymentMethod)
             .trim()
             .toLowerCase();
 
-          let bankAccountId = input.bankAccountId || null;
+          const amount = toDecimal(entry.amount);
 
-          // Cash payments should use the configured cash account.
+          let bankAccountId =
+            entry.bankAccountId ?? input.bankAccountId ?? null;
+
+          // Cash always uses the configured cash account.
           if (paymentMethod === "cash") {
             const cashAccount = await tx.bankAccount.findFirst({
               where: {
@@ -1008,7 +1079,7 @@ export async function createSale(businessId: string, input: CreateSaleInput) {
             bankAccountId = cashAccount?.id ?? null;
           }
 
-          // Validate any explicitly selected bank account.
+          // Validate the selected account.
           if (bankAccountId) {
             const account = await tx.bankAccount.findFirst({
               where: {
@@ -1031,29 +1102,30 @@ export async function createSale(businessId: string, input: CreateSaleInput) {
             data: {
               businessId,
               customerId: input.customerId || null,
-              amount: paidAmount as any,
+              amount: amount as any,
               date: input.date || new Date(),
               paymentMethod,
+              reference: entry.reference?.trim() || null,
               bankAccountId,
               createdById: input.createdById || null,
               allocations: {
                 create: [
                   {
                     saleId: created.id,
-                    amount: paidAmount as any,
+                    amount: amount as any,
                   },
                 ],
               },
             },
           });
 
-          // Update the selected account and record its ledger transaction.
+          // Update the account balance and ledger when an account is selected.
           if (bankAccountId) {
             const updatedAccount = await tx.bankAccount.update({
               where: { id: bankAccountId },
               data: {
                 currentBalance: {
-                  increment: paidAmount as any,
+                  increment: amount as any,
                 },
               },
               select: {
@@ -1066,7 +1138,7 @@ export async function createSale(businessId: string, input: CreateSaleInput) {
                 businessId,
                 bankAccountId,
                 type: "RECEIPT",
-                amount: paidAmount as any,
+                amount: amount as any,
                 balance: updatedAccount.currentBalance,
                 date: input.date || new Date(),
                 referenceType: "payment_in",

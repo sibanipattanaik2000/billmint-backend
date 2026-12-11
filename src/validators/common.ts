@@ -205,6 +205,21 @@ export const saleSchema = z.object({
 
   paymentMethod: z.string().trim().max(50).optional().or(z.literal("")),
 
+  paymentEntries: z
+    .array(
+      z.object({
+        paymentMethod: z.enum(["cash", "upi", "card", "bank", "other"]),
+        amount: z.coerce
+          .number()
+          .finite()
+          .positive("Payment amount must be greater than zero"),
+        reference: z.string().trim().max(200).optional().or(z.literal("")),
+        bankAccountId: z.string().uuid().nullable().optional(),
+      }),
+    )
+    .max(20, "Maximum 20 payment entries are allowed")
+    .optional(),
+
   paidAmount: z.coerce.number().finite().min(0).default(0),
   exchangeValue: z.coerce.number().finite().min(0).default(0),
 

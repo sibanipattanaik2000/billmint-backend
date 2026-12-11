@@ -583,6 +583,20 @@ export async function createImportedItem(
         }
       }
 
+      const existingInventoryUnit = await tx.inventoryUnit.findFirst({
+        where: {
+          businessId,
+          imei,
+        },
+        select: {
+          id: true,
+        },
+      });
+
+      if (existingInventoryUnit) {
+        throw new AppError(`IMEI "${imei}" already exists in inventory`, 409);
+      }
+
       const existing = await tx.item.findFirst({
         where: {
           businessId,
@@ -852,7 +866,7 @@ export async function updateItem(
           sku,
           barcode,
           imei,
-          
+
           categoryId:
             data.categoryId !== undefined
               ? data.categoryId
@@ -929,7 +943,7 @@ export async function updateItem(
             data.trackExpiry !== undefined
               ? Boolean(data.trackExpiry)
               : existing.trackExpiry,
-                        wholesalePrice:
+          wholesalePrice:
             data.wholesalePrice !== undefined
               ? (toDecimal(data.wholesalePrice) as any)
               : existing.wholesalePrice,
