@@ -15,6 +15,7 @@ export interface JwtPayload {
   isOwner: boolean;
   authVersion: number;
   rememberMe?: boolean;
+  storeSelected?: boolean;
 }
 
 /**
@@ -148,6 +149,7 @@ export function verifyToken(token: string): JwtPayload {
     isOwner: decoded.isOwner,
     authVersion: decoded.authVersion,
     rememberMe: decoded.rememberMe !== false,
+    storeSelected: decoded.storeSelected !== false,
   };
 }
 

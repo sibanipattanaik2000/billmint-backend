@@ -1,11 +1,14 @@
-
 import { Router } from "express";
 import { z } from "zod";
 import prisma from "../utils/prisma";
 import { authenticate, AuthRequest } from "../middleware/auth";
 import { asyncHandler, AppError } from "../middleware/errorHandler";
-import { signToken, setAuthCookie } from "../utils/auth";
-
+import {
+  signToken,
+  setAuthCookie,
+  hashPassword,
+  verifyPassword,
+} from "../utils/auth";
 const router = Router();
 
 const nullableText = (maxLength: number) =>
@@ -286,7 +289,103 @@ router.post(
     });
   }),
 );
+/* =========================================================
+   SET OR RESET STORE PASSWORD
+========================================================= */
 
+const setStorePasswordSchema = z
+  .object({
+    businessId: z.string().uuid(),
+    password: z.string().min(8).max(72),
+  })
+  .strict();
+
+router.post(
+  "/set-store-password",
+  authenticate,
+  asyncHandler(async (req: AuthRequest, res) => {
+    const parsed = setStorePasswordSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      throw new AppError(
+        parsed.error.issues.map((issue) => issue.message).join(", "),
+        400,
+      );
+    }
+
+    const userId = req.user!.userId;
+    const { businessId, password } = parsed.data;
+
+    // Only the owner of a CENTRAL store can manage store passwords.
+    const centralOwner = await prisma.businessMember.findFirst({
+      where: {
+        userId,
+        status: "ACTIVE",
+        isOwner: true,
+        business: {
+          storeRole: "CENTRAL",
+          deletedAt: null,
+        },
+      },
+      select: { id: true },
+    });
+
+    if (!centralOwner) {
+      throw new AppError(
+        "Only the Central Store owner can manage store passwords.",
+        403,
+      );
+    }
+
+    const targetMembership = await prisma.businessMember.findFirst({
+      where: {
+        userId,
+        businessId,
+        status: "ACTIVE",
+        business: { deletedAt: null },
+      },
+      select: { id: true },
+    });
+
+    if (!targetMembership) {
+      throw new AppError("You do not have access to this store.", 403);
+    }
+
+    // Enforce different passwords across stores.
+    const otherStores = await prisma.business.findMany({
+      where: {
+        id: { not: businessId },
+        deletedAt: null,
+        storePasswordHash: { not: null },
+      },
+      select: { storePasswordHash: true },
+    });
+
+    for (const store of otherStores) {
+      if (
+        store.storePasswordHash &&
+        (await verifyPassword(password, store.storePasswordHash))
+      ) {
+        throw new AppError(
+          "This password is already used by another store. Please choose a different password.",
+          409,
+        );
+      }
+    }
+
+    const storePasswordHash = await hashPassword(password);
+
+    await prisma.business.update({
+      where: { id: businessId },
+      data: { storePasswordHash },
+    });
+
+    res.json({
+      success: true,
+      message: "Store password saved successfully.",
+    });
+  }),
+);
 /* =========================================================
    LIST ALL BUSINESSES FOR LOGGED-IN USER
 ========================================================= */
@@ -316,6 +415,7 @@ router.get(
             state: true,
             gstin: true,
             setupCompleted: true,
+            storePasswordHash: true,
           },
         },
         role: {
@@ -328,7 +428,18 @@ router.get(
         joinedAt: "asc",
       },
     });
-
+    const centralOwner = await prisma.businessMember.findFirst({
+      where: {
+        userId,
+        status: "ACTIVE",
+        isOwner: true,
+        business: {
+          storeRole: "CENTRAL",
+          deletedAt: null,
+        },
+      },
+      select: { id: true },
+    });
     const businesses = memberships.map((membership) => ({
       membershipId: membership.id,
       businessId: membership.business.id,
@@ -341,6 +452,8 @@ router.get(
       role: membership.role.name,
       isOwner: membership.isOwner,
       isActive: membership.business.id === activeBusinessId,
+      hasStorePassword: Boolean(membership.business.storePasswordHash),
+      canManageStorePasswords: Boolean(centralOwner),
     }));
 
     res.json({
@@ -357,6 +470,7 @@ router.get(
 const switchBusinessSchema = z
   .object({
     businessId: z.string().uuid(),
+    password: z.string().min(1).max(72),
   })
   .strict();
 
@@ -378,8 +492,7 @@ router.post(
     }
 
     const userId = req.user.userId;
-    const { businessId } = parsed.data;
-
+    const { businessId, password } = parsed.data;
     // Only allow switching to a business where this user
     // has an active membership.
     const membership = await prisma.businessMember.findFirst({
@@ -401,6 +514,7 @@ router.post(
             state: true,
             gstin: true,
             setupCompleted: true,
+            storePasswordHash: true,
           },
         },
         role: {
@@ -414,7 +528,21 @@ router.post(
     if (!membership) {
       throw new AppError("You do not have access to this business.", 403);
     }
+    if (!membership.business.storePasswordHash) {
+      throw new AppError(
+        "This store has no password configured. Ask the Central Store owner to set one.",
+        409,
+      );
+    }
 
+    const passwordValid = await verifyPassword(
+      password,
+      membership.business.storePasswordHash,
+    );
+
+    if (!passwordValid) {
+      throw new AppError("Incorrect store password.", 401);
+    }
     // Preserve the authenticated user's session version and remember-me choice.
     const rememberMe = req.user.rememberMe !== false;
 
@@ -426,6 +554,7 @@ router.post(
       isOwner: membership.isOwner,
       authVersion: req.user.authVersion,
       rememberMe,
+      storeSelected: true,
     });
 
     setAuthCookie(res, token, rememberMe);

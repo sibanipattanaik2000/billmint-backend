@@ -177,7 +177,7 @@ model Business {
   transfersSent      StockTransfer[]   @relation("TransferFrom")
   transfersReceived  StockTransfer[]   @relation("TransferTo")
   storeRole          String            @default("BRANCH") @map("store_role")
-
+  storePasswordHash String? @map("store_password_hash")
   @@index([gstin])
   @@map("businesses")
 }

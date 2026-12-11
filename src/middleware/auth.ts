@@ -48,12 +48,12 @@ export async function authenticate(
         message: "User not found or inactive",
       });
     }
-if (user.authVersion !== payload.authVersion) {
-  return res.status(401).json({
-    success: false,
-    message: "Your session has expired. Please log in again.",
-  });
-}
+    if (user.authVersion !== payload.authVersion) {
+      return res.status(401).json({
+        success: false,
+        message: "Your session has expired. Please log in again.",
+      });
+    }
     const member = await prisma.businessMember.findFirst({
       where: {
         id: payload.memberId,
@@ -73,10 +73,29 @@ if (user.authVersion !== payload.authVersion) {
         message: "Business membership not found",
       });
     }
+    if (payload.storeSelected === false) {
+      const allowedPendingPaths = [
+        "/business-access/list",
+        "/business-access/switch",
+        "/business-access/set-store-password",
+      ];
 
+      const currentPath = req.originalUrl.split("?")[0];
+
+      const allowed = allowedPendingPaths.some((path) =>
+        currentPath.endsWith(path),
+      );
+
+      if (!allowed) {
+        return res.status(403).json({
+          success: false,
+          message: "Please select a store and enter its password first.",
+          code: "STORE_SELECTION_REQUIRED",
+        });
+      }
+    }
     req.user = payload;
     req.businessId = payload.businessId;
-
     return next();
   } catch {
     return res.status(401).json({

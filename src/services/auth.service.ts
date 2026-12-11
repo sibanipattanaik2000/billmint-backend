@@ -319,7 +319,6 @@ export async function registerBusiness(data: {
     role: result.role.name,
     authVersion: result.user.authVersion,
     isOwner: true,
-    
   };
 
   const token = signToken(tokenPayload);
@@ -442,6 +441,7 @@ export async function loginUser(
     isOwner: membership.isOwner,
     authVersion: user.authVersion,
     rememberMe,
+    storeSelected: false,
   };
 
   const token = signToken(tokenPayload, rememberMe);
