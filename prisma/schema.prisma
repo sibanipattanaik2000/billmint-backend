@@ -177,7 +177,9 @@ model Business {
   transfersSent      StockTransfer[]   @relation("TransferFrom")
   transfersReceived  StockTransfer[]   @relation("TransferTo")
   storeRole          String            @default("BRANCH") @map("store_role")
-  storePasswordHash String? @map("store_password_hash")
+  storePasswordHash  String?           @map("store_password_hash")
+  itemImages         ItemImage[]
+
   @@index([gstin])
   @@map("businesses")
 }
@@ -642,42 +644,43 @@ model Sale {
   sellerCountry      String?
   sellerLogoUrl      String?
 
-  invoiceNumber  String
-  customerId     String?
-  date           DateTime              @default(now())
-  dueDate        DateTime?
-  status         InvoiceStatus         @default(DRAFT)
-  placeOfSupply  String?
-  isInterState   Boolean               @default(false)
-  subtotal       Decimal               @default(0) @db.Decimal(18, 2)
-  discountAmount Decimal               @default(0) @db.Decimal(18, 2)
-  taxableAmount  Decimal               @default(0) @db.Decimal(18, 2)
-  cgstAmount     Decimal               @default(0) @db.Decimal(18, 2)
-  sgstAmount     Decimal               @default(0) @db.Decimal(18, 2)
-  igstAmount     Decimal               @default(0) @db.Decimal(18, 2)
-  cessAmount     Decimal               @default(0) @db.Decimal(18, 2)
-  roundOff       Decimal               @default(0) @db.Decimal(18, 2)
-  grandTotal     Decimal               @default(0) @db.Decimal(18, 2)
-  paidAmount     Decimal               @default(0) @db.Decimal(18, 2)
-  balanceAmount  Decimal               @default(0) @db.Decimal(18, 2)
-  paymentMethod  String?
-  notes          String?
-  terms          String?
-  createdById    String?
-  createdAt      DateTime              @default(now())
-  updatedAt      DateTime              @updatedAt
-  deletedAt      DateTime?
-  payments       PaymentInAllocation[]
-  items          SaleItem[]
-  returns        SaleReturn[]
-  inventoryUnits InventoryUnit[]
-  business       Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  customer       Customer?             @relation(fields: [customerId], references: [id])
-  exchangeValue       Decimal @default(0) @db.Decimal(18, 2)
-  exchangeDeviceName  String?
-  exchangeImei        String?
-  exchangeCondition   String?
-  exchangeNotes       String?
+  invoiceNumber      String
+  customerId         String?
+  date               DateTime              @default(now())
+  dueDate            DateTime?
+  status             InvoiceStatus         @default(DRAFT)
+  placeOfSupply      String?
+  isInterState       Boolean               @default(false)
+  subtotal           Decimal               @default(0) @db.Decimal(18, 2)
+  discountAmount     Decimal               @default(0) @db.Decimal(18, 2)
+  taxableAmount      Decimal               @default(0) @db.Decimal(18, 2)
+  cgstAmount         Decimal               @default(0) @db.Decimal(18, 2)
+  sgstAmount         Decimal               @default(0) @db.Decimal(18, 2)
+  igstAmount         Decimal               @default(0) @db.Decimal(18, 2)
+  cessAmount         Decimal               @default(0) @db.Decimal(18, 2)
+  roundOff           Decimal               @default(0) @db.Decimal(18, 2)
+  grandTotal         Decimal               @default(0) @db.Decimal(18, 2)
+  paidAmount         Decimal               @default(0) @db.Decimal(18, 2)
+  balanceAmount      Decimal               @default(0) @db.Decimal(18, 2)
+  paymentMethod      String?
+  notes              String?
+  terms              String?
+  createdById        String?
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+  deletedAt          DateTime?
+  payments           PaymentInAllocation[]
+  items              SaleItem[]
+  returns            SaleReturn[]
+  inventoryUnits     InventoryUnit[]
+  business           Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customer           Customer?             @relation(fields: [customerId], references: [id])
+  exchangeValue      Decimal               @default(0) @db.Decimal(18, 2)
+  exchangeDeviceName String?
+  exchangeImei       String?
+  exchangeCondition  String?
+  exchangeNotes      String?
+
   @@unique([businessId, invoiceNumber])
   @@index([businessId])
   @@index([customerId])
@@ -1202,6 +1205,22 @@ model ImportError {
 
   @@index([importJobId])
   @@map("import_errors")
+}
+
+model ItemImage {
+  id         String   @id @default(uuid())
+  businessId String
+  fileName   String
+  mimeType   String
+  byteSize   Int
+  data       Bytes
+  createdAt  DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId])
+  @@index([createdAt])
+  @@map("item_images")
 }
 
 enum UserStatus {
