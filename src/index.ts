@@ -16,7 +16,8 @@ import {
 } from "./utils/prisma";
 
 const app = express();
-
+// Render runs behind a trusted reverse proxy.
+app.set("trust proxy", 1);
 const PORT = parseInt(
   process.env.PORT || "4000",
   10,
