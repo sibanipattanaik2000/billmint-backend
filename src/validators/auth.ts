@@ -71,9 +71,14 @@ export const loginSchema = z.object({
 
   rememberMe: z.boolean().optional(),
 });
+
 export const forgotPasswordSchema = z.object({
-  userId: z.string().min(1, "User ID is required"),
-  email: z.string().email("Valid email is required"),
+  email: z
+    .string()
+    .trim()
+    .email("Enter a valid email address")
+    .max(254)
+    .transform((value) => value.toLowerCase()),
 });
 
 export const resetPasswordSchema = z
