@@ -1,4 +1,3 @@
-
 import { Prisma } from "@prisma/client";
 import prisma from "../utils/prisma";
 import { AppError } from "../middleware/errorHandler";
@@ -30,6 +29,7 @@ export interface CreatePurchaseInput {
   notes?: string | null;
   status?: "DRAFT" | "UNPAID" | "PARTIALLY_PAID" | "PAID";
   createdById?: string | null;
+  bankAccountId?: string | null;
 }
 
 interface CalculatedLine {
@@ -131,9 +131,9 @@ async function getNextBillNumber(
       "prefix",
       "nextNumber"
     FROM "invoice_sequences"
-    WHERE
-      "businessId" = ${businessId}::uuid
-      AND "type" = 'purchase'
+   WHERE
+       "businessId" = ${businessId}
+  AND "type" = 'purchase'
     FOR UPDATE
   `;
 
@@ -251,10 +251,7 @@ async function calculateLines(
       throw new AppError(`Item name is required at position ${index + 1}`, 400);
     }
 
-    const quantity = positiveNumber(
-      input.quantity,
-      `Quantity for ${itemName}`,
-    );
+    const quantity = positiveNumber(input.quantity, `Quantity for ${itemName}`);
 
     const rate = nonNegativeNumber(input.rate, `Rate for ${itemName}`);
 
@@ -399,6 +396,7 @@ export async function createPurchase(
   }
 
   const paymentMethod = cleanString(input.paymentMethod);
+  const bankAccountId = cleanString(input.bankAccountId);
   const notes = cleanString(input.notes);
   const placeOfSupply = cleanString(input.placeOfSupply);
 
@@ -406,7 +404,9 @@ export async function createPurchase(
     input.paidAmount ?? 0,
     "Paid amount",
   );
-
+  if (input.status === "DRAFT" && requestedPaidAmount > 0) {
+    throw new AppError("Draft purchases cannot contain a payment", 400);
+  }
   const purchaseDate =
     input.date instanceof Date && !Number.isNaN(input.date.getTime())
       ? input.date
@@ -452,9 +452,9 @@ export async function createPurchase(
 
       const isInterState = Boolean(
         supplier?.state &&
-          business.state &&
-          supplier.state.trim().toLowerCase() !==
-            business.state.trim().toLowerCase(),
+        business.state &&
+        supplier.state.trim().toLowerCase() !==
+          business.state.trim().toLowerCase(),
       );
 
       const lines = await calculateLines(
@@ -645,7 +645,61 @@ export async function createPurchase(
           });
         }
 
-        if (requestedPaidAmount > 0 && supplier) {
+        // if (requestedPaidAmount > 0 && supplier) {
+        //   const payment = await tx.paymentOut.create({
+        //     data: {
+        //       businessId,
+        //       supplierId: supplier.id,
+        //       amount: requestedPaidAmount,
+        //       date: purchaseDate,
+        //       paymentMethod: paymentMethod || "cash",
+        //       createdById: input.createdById ?? null,
+        //       notes: `Payment for purchase ${purchase.billNumber}`,
+        //     },
+        //   });
+
+        //   await tx.paymentOutAllocation.create({
+        //     data: {
+        //       paymentOutId: payment.id,
+        //       purchaseId: purchase.id,
+        //       amount: requestedPaidAmount,
+        //     },
+        //   });
+        // }
+
+        if (requestedPaidAmount > 0) {
+          if (!supplier) {
+            throw new AppError(
+              "A supplier is required when recording a purchase payment",
+              400,
+            );
+          }
+
+          if (!bankAccountId) {
+            throw new AppError(
+              "Select a cash or bank account for the purchase payment",
+              400,
+            );
+          }
+
+          const account = await tx.bankAccount.findFirst({
+            where: {
+              id: bankAccountId,
+              businessId,
+              status: "ACTIVE",
+            },
+            select: {
+              id: true,
+            },
+          });
+
+          if (!account) {
+            throw new AppError(
+              "Selected cash or bank account was not found or is inactive",
+              404,
+            );
+          }
+
           const payment = await tx.paymentOut.create({
             data: {
               businessId,
@@ -653,6 +707,7 @@ export async function createPurchase(
               amount: requestedPaidAmount,
               date: purchaseDate,
               paymentMethod: paymentMethod || "cash",
+              bankAccountId: account.id,
               createdById: input.createdById ?? null,
               notes: `Payment for purchase ${purchase.billNumber}`,
             },
@@ -663,6 +718,34 @@ export async function createPurchase(
               paymentOutId: payment.id,
               purchaseId: purchase.id,
               amount: requestedPaidAmount,
+            },
+          });
+
+          const updatedAccount = await tx.bankAccount.update({
+            where: {
+              id: account.id,
+            },
+            data: {
+              currentBalance: {
+                decrement: requestedPaidAmount,
+              },
+            },
+            select: {
+              currentBalance: true,
+            },
+          });
+
+          await tx.bankTransaction.create({
+            data: {
+              businessId,
+              bankAccountId: account.id,
+              date: purchaseDate,
+              type: "PAYMENT",
+              amount: requestedPaidAmount,
+              balance: updatedAccount.currentBalance,
+              referenceType: "PURCHASE_PAYMENT",
+              referenceId: payment.id,
+              description: `Payment for purchase ${purchase.billNumber}`,
             },
           });
         }
@@ -967,5 +1050,5 @@ export async function cancelPurchase(
     {
       isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
     },
-  )
+  );
 }

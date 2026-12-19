@@ -269,6 +269,7 @@ export const purchaseSchema = z.object({
     .max(100, "A purchase cannot contain more than 100 items"),
 
   paymentMethod: z.string().optional().or(z.literal("")),
+  bankAccountId: z.string().uuid().optional().nullable(),
 
   paidAmount: z.coerce.number().finite().min(0).default(0),
 
